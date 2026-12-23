@@ -41,6 +41,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub struct Communiktor {
     api_key: String,
     instance: Option<String>,
+    idempotency_key: Option<String>,
     base_url: String,
     http: reqwest::Client,
 }
@@ -64,13 +65,30 @@ impl Communiktor {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("the HTTP client starts");
-        Self { api_key: api_key.into(), instance: None, base_url: "https://api.communiktor.com".into(), http }
+        Self {
+            api_key: api_key.into(),
+            instance: None,
+            idempotency_key: None,
+            base_url: "https://api.communiktor.com".into(),
+            http,
+        }
     }
 
     /// The number to use, by its identifier. `client.with_instance("OTHER")` gives the
     /// same client for another number.
     pub fn with_instance(&self, instance: impl Into<String>) -> Self {
         Self { instance: Some(instance.into()), ..self.clone() }
+    }
+
+    /// The same client for one request that must not be done twice, with a key of
+    /// yours: 1 to 255 characters, such as an order number. For 24 hours, the same
+    /// request with the same key is done once, and gives the first answer again.
+    /// With another content, it is refused with 422.
+    ///
+    /// It works for the messages, the codes and the payment links:
+    /// `client.with_idempotency_key("order-1024-ready").messages().send(...)`.
+    pub fn with_idempotency_key(&self, key: impl Into<String>) -> Self {
+        Self { idempotency_key: Some(key.into()), ..self.clone() }
     }
 
     /// Another HTTP client, with its own timeout or proxy. Build it with
@@ -146,12 +164,17 @@ impl Communiktor {
         if !path.starts_with('/') {
             return Err(Error::InvalidPath);
         }
+        let key = self.idempotency_key.as_deref();
+        if key.is_some_and(|key| !(1..=255).contains(&key.len()) || !key.bytes().all(|b| matches!(b, b' '..=b'~'))) {
+            return Err(Error::InvalidIdempotencyKey);
+        }
         let request = self
             .http
             .request(method.clone(), format!("{}{path}", self.base_url))
             .header("Accept", "application/json")
             .header("User-Agent", concat!("communiktor-rust/", env!("CARGO_PKG_VERSION")))
             .header("X-API-KEY", &self.api_key);
+        let request = if let Some(key) = key { request.header("Idempotency-Key", key) } else { request };
         let request = if method == Method::POST { request.json(values) } else { request.query(values) };
         let lost = |error: reqwest::Error| {
             if error.is_connect() || error.is_builder() { Error::Unreachable(error) } else { Error::NoAnswer(error) }

@@ -225,3 +225,39 @@ async fn the_key_is_not_written_in_the_logs() {
     let refused = Communiktor::new("secret-key\r\nX-Other: 1").account().await.unwrap_err();
     assert!(matches!(refused, Error::Unreachable(_)) && !format!("{refused:?}").contains("secret-key"), "{refused:?}");
 }
+
+#[tokio::test]
+async fn a_key_goes_in_a_header_for_all_that_is_sent() {
+    let code = answer(
+        json!({ "otp": "o-1", "receiver": "1", "expiresAt": "2027-01-05T09:00:00Z", "maxAttempts": 5, "sender": "shared", "message": "m-1", "cost": null }),
+    );
+    let (server, client) = api(vec![sent(), code, answer(json!(null)), sent()]).await;
+    let once = client.with_idempotency_key("order 1024");
+    once.messages().send(Text::new("1", "Hello")).await.unwrap();
+    once.otp().send(OtpRequest { receiver: "1".into(), ..Default::default() }).await.unwrap();
+    once.request::<Value>(reqwest::Method::POST, "/payment-links", &json!({})).await.unwrap();
+    client.messages().send(Text::new("1", "Hello")).await.unwrap();
+
+    let requests = server.received_requests().await.unwrap();
+    let keys: Vec<_> = requests.iter().map(|request| request.headers.get("Idempotency-Key")).collect();
+    let key = Some("order 1024");
+    assert_eq!(keys.iter().map(|key| key.map(|k| k.to_str().unwrap())).collect::<Vec<_>>(), [key, key, key, None]);
+    assert_eq!(bodies(&server).await[0], json!({ "instance": "SHOP", "receiver": "1", "text": "Hello" }));
+}
+
+#[tokio::test]
+async fn a_key_that_cannot_be_sent_is_refused_before_calling() {
+    let (server, client) = api(vec![]).await;
+    for key in ["", "commandé", "a\r\nX-Other: 1", "a\n", &"a".repeat(256)] {
+        let error = client.with_idempotency_key(key).messages().send(Text::new("1", "Hello")).await.unwrap_err();
+        assert!(matches!(error, Error::InvalidIdempotencyKey) && !error.is_uncertain(), "{key}: {error:?}");
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_first_request_with_a_key_can_still_be_running() {
+    let (_server, client) = api(vec![refusal(409, "Still running")]).await;
+    let error = client.with_idempotency_key("a").messages().send(Text::new("1", "Hello")).await.unwrap_err();
+    assert!(error.status() == Some(409) && error.is_uncertain());
+}

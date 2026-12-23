@@ -5,7 +5,8 @@ use std::fmt;
 #[non_exhaustive]
 pub enum Error {
     /// The API refused: 400 (the message says why), 401 wrong key or number, 402 not
-    /// enough credit, 404 not found, 422 a value is missing or wrong, 429 too many requests.
+    /// enough credit, 404 not found, 409 the first request with this key is still running,
+    /// 422 a value is missing or wrong, 429 too many requests.
     Refused {
         /// Status of the HTTP answer.
         status: u16,
@@ -29,6 +30,9 @@ pub enum Error {
     NoInstance,
     /// The path of a [`request`](crate::Communiktor::request) does not start with "/".
     InvalidPath,
+    /// The key of [`with_idempotency_key`](crate::Communiktor::with_idempotency_key) has not
+    /// 1 to 255 characters, or has accents.
+    InvalidIdempotencyKey,
 }
 
 impl Error {
@@ -42,13 +46,20 @@ impl Error {
     }
 
     /// True when the request may have been taken all the same: check before you send
-    /// it again. When false, nothing was done.
+    /// it again, or send it again with the same
+    /// [idempotency key](crate::Communiktor::with_idempotency_key). When false, nothing was done.
     pub fn is_uncertain(&self) -> bool {
         match self {
             // A 503 comes before anything is done; the other failures of a server can come after.
-            Self::Refused { status, .. } => *status < 400 || *status == 408 || (*status >= 500 && *status != 503),
+            Self::Refused { status, .. } => {
+                *status < 400 || matches!(*status, 408 | 409) || (*status >= 500 && *status != 503)
+            }
             Self::NoAnswer(_) | Self::Unreadable(_) => true,
-            Self::Unreachable(_) | Self::FileNotSent { .. } | Self::NoInstance | Self::InvalidPath => false,
+            Self::Unreachable(_)
+            | Self::FileNotSent { .. }
+            | Self::NoInstance
+            | Self::InvalidPath
+            | Self::InvalidIdempotencyKey => false,
         }
     }
 }
@@ -68,6 +79,9 @@ impl fmt::Display for Error {
                 f.write_str("say which number to use: Communiktor::new(key).with_instance(\"BUV3WTC\")")
             }
             Self::InvalidPath => f.write_str("a path starts with \"/\", such as /account"),
+            Self::InvalidIdempotencyKey => f.write_str(
+                "an idempotency key has 1 to 255 characters, without accents: an order number or a UUID for example",
+            ),
         }
     }
 }

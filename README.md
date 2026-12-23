@@ -184,10 +184,31 @@ match wa.messages().send(Text::new("237690000000", "Hello")).await {
 | 401 | Wrong key or number, or no active subscription. |
 | 402 | Not enough message credit. |
 | 404 | Not found, or already sent. |
-| 422 | A value is missing or wrong. |
+| 409 | The first request with the same key is still running: wait, then send it again. |
+| 422 | A value is missing or wrong, or the key was used for something else. |
 | 429, 503 | Too many requests, or too busy: wait, then send it again. |
 
-The library never sends a request again by itself, so a message cannot leave twice. If you want to, look at `error.is_uncertain()` first: when it is true, the message may have left without us knowing; when it is false, nothing left.
+The library never sends a request again by itself. When the answer is lost, look at `error.is_uncertain()`: when it is true, the message may have left without us knowing; when it is false, nothing left.
+
+### Send it again without sending it twice
+
+Give the message a key of yours, 1 to 255 characters. For 24 hours, the same message with the same key leaves once, so you can send it again after a lost answer:
+
+```rust
+use communiktor::Text;
+
+let ready = Text::new("237690000000", "Order 1024 is ready.");
+let once = wa.with_idempotency_key("order-1024-ready");
+
+let mut sent = once.messages().send(ready.clone()).await;
+if sent.as_ref().is_err_and(|error| error.is_uncertain()) {
+    // Wait a little, then: if the first one left, nothing more leaves.
+    sent = once.messages().send(ready).await;
+}
+let id = sent?;
+```
+
+The codes and the payment links take one the same way. Take a new key for each new message: the same one with another content is refused with 422.
 
 ## Also
 
