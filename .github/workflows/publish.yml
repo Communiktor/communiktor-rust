@@ -1,0 +1,25 @@
+# Runs when a release is published on GitHub. The tag is the version: v1.0.0.
+# No secret to keep: crates.io trusts this workflow (see its trusted publishers).
+name: Publish
+
+on:
+    release:
+        types: [published]
+
+jobs:
+    publish:
+        runs-on: ubuntu-latest
+        environment: release
+        permissions:
+            contents: read
+            id-token: write
+        steps:
+            - uses: actions/checkout@v7
+            - run: rustup update stable
+            - run: cargo test
+            - run: test "v$(cargo pkgid | sed 's/.*[#@]//')" = "$GITHUB_REF_NAME"
+            - uses: rust-lang/crates-io-auth-action@v1
+              id: auth
+            - run: cargo publish
+              env:
+                  CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

@@ -1,0 +1,27 @@
+[package]
+name = "communiktor"
+version = "1.0.0"
+edition = "2024"
+description = "Send and receive WhatsApp messages, verification codes and payment links with the Communiktor API."
+license = "MIT"
+readme = "README.md"
+homepage = "https://docs.communiktor.com"
+repository = "https://github.com/Communiktor/communiktor-rust"
+keywords = ["whatsapp", "messaging", "otp", "api", "communiktor"]
+categories = ["api-bindings"]
+exclude = [".github"]
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+hmac = "0.13"
+reqwest = { version = "0.13", features = ["json", "query"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+wiremock = "0.6"
+
+[lints.rust]
+unsafe_code = "forbid"
