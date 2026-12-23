@@ -1,25 +1,38 @@
 # Runs when a release is published on GitHub. The tag is the version: v1.0.0.
 # No secret to keep: crates.io trusts this workflow (see its trusted publishers).
+# Two jobs: the dependencies only run in the first one, which cannot publish.
 name: Publish
 
 on:
     release:
         types: [published]
 
+permissions: {}
+
 jobs:
+    build:
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - run: rustup update stable
+            - run: cargo test --locked
+            - run: test "v$(cargo pkgid | sed 's/.*[#@]//')" = "$GITHUB_REF_NAME"
+            - run: cargo package --locked
+
     publish:
+        needs: build
         runs-on: ubuntu-latest
         environment: release
         permissions:
             contents: read
             id-token: write
         steps:
-            - uses: actions/checkout@v7
-            - run: rustup update stable
-            - run: cargo test
-            - run: test "v$(cargo pkgid | sed 's/.*[#@]//')" = "$GITHUB_REF_NAME"
-            - uses: rust-lang/crates-io-auth-action@v1
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
               id: auth
-            - run: cargo publish
+            # Built and checked above. Without --no-verify, the build scripts of the dependencies would run here, with the token.
+            - run: cargo publish --locked --no-verify
               env:
                   CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

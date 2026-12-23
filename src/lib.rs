@@ -58,7 +58,12 @@ impl std::fmt::Debug for Communiktor {
 impl Communiktor {
     /// From an API key of your dashboard. It waits 30 seconds for an answer.
     pub fn new(api_key: impl Into<String>) -> Self {
-        let http = reqwest::Client::builder().timeout(Duration::from_secs(30)).build().unwrap_or_default();
+        // A redirect is not followed: the key and the message would go to another host.
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("the HTTP client starts");
         Self { api_key: api_key.into(), instance: None, base_url: "https://api.communiktor.com".into(), http }
     }
 
@@ -68,7 +73,9 @@ impl Communiktor {
         Self { instance: Some(instance.into()), ..self.clone() }
     }
 
-    /// Another HTTP client, with its own timeout or proxy.
+    /// Another HTTP client, with its own timeout or proxy. Build it with
+    /// `.redirect(reqwest::redirect::Policy::none())`: by default, reqwest follows a
+    /// redirect to another host with your API key.
     pub fn with_http(&self, http: reqwest::Client) -> Self {
         Self { http, ..self.clone() }
     }
@@ -129,11 +136,16 @@ impl Communiktor {
         Webhooks(self)
     }
 
-    /// Any call of the API, for what has no method here yet. The values are the
-    /// body of a POST, the query otherwise. Gives the `data` of the answer.
+    /// Any call of the API, for what has no method here yet. The path starts with
+    /// "/". The values are the body of a POST, the query otherwise. Gives the
+    /// `data` of the answer.
     ///
     /// A call is never repeated by itself: a message could leave twice.
     pub async fn request<T: DeserializeOwned>(&self, method: Method, path: &str, values: &impl Serialize) -> Result<T> {
+        // Anything else could name another host, and give it the key: "@other.com".
+        if !path.starts_with('/') {
+            return Err(Error::InvalidPath);
+        }
         let request = self
             .http
             .request(method.clone(), format!("{}{path}", self.base_url))
@@ -150,7 +162,7 @@ impl Communiktor {
 
         // An answer that is not JSON does not come from the API: a proxy on the way.
         let mut answer: Value = serde_json::from_slice(&body).unwrap_or_default();
-        if status >= 400 || answer["success"] != true {
+        if !(200..300).contains(&status) || answer["success"] != true {
             let message = answer["message"].as_str().filter(|said| !said.is_empty());
             return Err(Error::Refused {
                 status,

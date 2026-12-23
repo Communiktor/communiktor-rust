@@ -27,6 +27,8 @@ pub enum Error {
     Unreadable(serde_json::Error),
     /// No number to use: see [`Communiktor::with_instance`](crate::Communiktor::with_instance).
     NoInstance,
+    /// The path of a [`request`](crate::Communiktor::request) does not start with "/".
+    InvalidPath,
 }
 
 impl Error {
@@ -46,7 +48,7 @@ impl Error {
             // A 503 comes before anything is done; the other failures of a server can come after.
             Self::Refused { status, .. } => *status < 400 || *status == 408 || (*status >= 500 && *status != 503),
             Self::NoAnswer(_) | Self::Unreadable(_) => true,
-            Self::Unreachable(_) | Self::FileNotSent { .. } | Self::NoInstance => false,
+            Self::Unreachable(_) | Self::FileNotSent { .. } | Self::NoInstance | Self::InvalidPath => false,
         }
     }
 }
@@ -65,6 +67,7 @@ impl fmt::Display for Error {
             Self::NoInstance => {
                 f.write_str("say which number to use: Communiktor::new(key).with_instance(\"BUV3WTC\")")
             }
+            Self::InvalidPath => f.write_str("a path starts with \"/\", such as /account"),
         }
     }
 }

@@ -91,6 +91,9 @@ pub fn verify_webhook(body: &[u8], signature: &str, secret: &str) -> Result<Even
 
 fn verify_at(body: &[u8], signature: &str, secret: &str, now: u64) -> Result<Event, SignatureError> {
     let (time, hash) = signature.strip_prefix("t=").and_then(|rest| rest.split_once(",v1=")).ok_or(SignatureError)?;
+    if time.len() > 15 || !time.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(SignatureError);
+    }
     let seconds: u64 = time.parse().map_err(|_| SignatureError)?;
     if secret.is_empty() || now.abs_diff(seconds) > TOLERANCE {
         return Err(SignatureError);
@@ -136,6 +139,9 @@ mod tests {
             ("too old", BODY, SIGNATURE, "whsec_shared", now + 301),
             ("not signed", BODY, "", "whsec_shared", now),
             ("badly written", BODY, &SIGNATURE.to_uppercase(), "whsec_shared", now),
+            ("16 digits", BODY, &SIGNATURE.replace("1793181600", &"9".repeat(16)), "whsec_shared", now),
+            ("400 digits", BODY, &SIGNATURE.replace("1793181600", &"9".repeat(400)), "whsec_shared", now),
+            ("a sign", BODY, &SIGNATURE.replace("1793181600", "+1793181600"), "whsec_shared", now),
             ("cut", BODY, &SIGNATURE[..60], "whsec_shared", now),
             ("not hexadecimal", BODY, &SIGNATURE.replace("e8c3", "é8c"), "whsec_shared", now),
         ] {

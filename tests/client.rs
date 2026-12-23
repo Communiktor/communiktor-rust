@@ -60,6 +60,36 @@ async fn says_which_number_is_missing_before_calling() {
 }
 
 #[tokio::test]
+async fn a_redirect_is_not_followed() {
+    let other = MockServer::start().await;
+    let moved = || {
+        ResponseTemplate::new(307)
+            .insert_header("Location", format!("{}/taken", other.uri()))
+            .set_body_json(json!({ "success": true }))
+    };
+    let storage = MockServer::start().await;
+    Mock::given(any()).respond_with(moved()).mount(&storage).await;
+    let prepared = answer(json!({
+        "url": "https://files.test/a.pdf", "expiresAt": "2026-12-30T10:00:00Z", "upload": { "url": storage.uri() },
+    }));
+    let (_server, client) = api(vec![moved(), moved(), prepared]).await;
+    assert_eq!(client.account().await.unwrap_err().status(), Some(307));
+    assert_eq!(client.messages().send(Text::new("1", "Hello")).await.unwrap_err().status(), Some(307));
+    assert_eq!(client.files().upload("a.pdf", b"abc").await.unwrap_err().status(), Some(307));
+    assert!(other.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_path_cannot_name_another_host() {
+    let (server, client) = api(vec![]).await;
+    for path in ["@other.test/x", ".other.test/x", ":1@other.test/x", "account", ""] {
+        let error = client.request::<Value>(reqwest::Method::GET, path, &json!({})).await.unwrap_err();
+        assert!(matches!(error, Error::InvalidPath) && !error.is_uncertain(), "{path}: {error:?}");
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn another_number_is_another_client() {
     let (server, client) = api(vec![sent(), sent()]).await;
     client.with_instance("OTHER").messages().send(Text::new("1", "Hello")).await.unwrap();
@@ -186,7 +216,12 @@ async fn reads_a_payment_link_and_the_received_messages() {
     assert_eq!(asked, "instance=SHOP&limit=20&phone=237690000009&since=2026-12-01T00%3A00%3A00Z");
 }
 
-#[test]
-fn the_key_is_not_written_in_the_logs() {
-    assert!(!format!("{:?}", Communiktor::new("secret-key")).contains("secret-key"));
+#[tokio::test]
+async fn the_key_is_not_written_in_the_logs() {
+    let client = Communiktor::new("secret-key").with_base_url("http://127.0.0.1:1");
+    let unreached = client.account().await.unwrap_err();
+    assert!(!format!("{client:?} {:?} {unreached:?} {unreached}", client.messages()).contains("secret-key"));
+    // reqwest refuses it before anything leaves.
+    let refused = Communiktor::new("secret-key\r\nX-Other: 1").account().await.unwrap_err();
+    assert!(matches!(refused, Error::Unreachable(_)) && !format!("{refused:?}").contains("secret-key"), "{refused:?}");
 }
